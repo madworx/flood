@@ -56,6 +56,23 @@ const emitFailedToAddTorrentAlert = (count: number) => {
   });
 };
 
+const emitTorrentExistsAlert = (count: number) => {
+  AlertStore.add({
+    id: 'alert.torrent.add.exists',
+    type: 'error',
+    count,
+  });
+};
+
+// 409: the client already has the torrents, and adding them changed nothing.
+const handleAddTorrentError = (error: unknown, count: number) => {
+  if (axios.isAxiosError<{count?: number}>(error) && error.response?.status === 409) {
+    emitTorrentExistsAlert(error.response.data?.count ?? count);
+  } else {
+    emitFailedToAddTorrentAlert(count);
+  }
+};
+
 const TorrentActions = {
   addTorrentsByUrls: (options: AddTorrentByURLOptions): Promise<void> =>
     axios.post<TorrentAddResponse>(`${baseURI}api/torrents/add-urls`, options).then(
@@ -66,8 +83,8 @@ const TorrentActions = {
           emitRequestSentAlert(options.urls.length);
         }
       },
-      () => {
-        emitFailedToAddTorrentAlert(options.urls.length);
+      (error: unknown) => {
+        handleAddTorrentError(error, options.urls.length);
       },
     ),
 
@@ -80,8 +97,8 @@ const TorrentActions = {
           emitRequestSentAlert(options.files.length);
         }
       },
-      () => {
-        emitFailedToAddTorrentAlert(options.files.length);
+      (error: unknown) => {
+        handleAddTorrentError(error, options.files.length);
       },
     ),
 

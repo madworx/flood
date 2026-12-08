@@ -30,7 +30,7 @@ import {
   startTorrentsSchema,
   stopTorrentsSchema,
 } from '../../../shared/schema/api/torrents';
-import {UnauthorizedError} from '../../errors';
+import {TorrentExistsError, UnauthorizedError} from '../../errors';
 import {authWithContentToken, getAuthContext, getRequiredAuthContext} from '../../middleware/authenticate';
 import {getTempPath} from '../../models/TemporaryStorage';
 import type {ServiceInstances} from '../../services';
@@ -109,6 +109,14 @@ const torrentsRoutes = async (fastify: FastifyInstance) => {
       message: z.string().optional(),
     })
     .strict();
+  // The client already has `count` of the torrents: the others were added.
+  const torrentExistsResponseSchema = z
+    .object({
+      code: z.literal('EEXIST'),
+      message: z.string(),
+      count: z.number(),
+    })
+    .strict();
   const torrentDetailsResponseSchema = z
     .object({
       contents: z.unknown(),
@@ -160,6 +168,7 @@ const torrentsRoutes = async (fastify: FastifyInstance) => {
           202: hashesResponseSchema,
           207: hashesResponseSchema,
           403: errorResponseSchema,
+          409: torrentExistsResponseSchema,
           500: errorResponseSchema,
         },
       },
@@ -181,19 +190,31 @@ const torrentsRoutes = async (fastify: FastifyInstance) => {
         return reply.status(403).send({code, message});
       }
 
-      const response = await authedContext.services.clientGatewayService.addTorrentsByURL({
-        urls: normalizedUrls,
-        cookies: cookies != null ? cookies : {},
-        destination: finalDestination,
-        tags: tags ?? [],
-        isBasePath: isBasePath ?? false,
-        isCompleted: isCompleted ?? false,
-        isSequential: isSequential ?? false,
-        isInitialSeeding: isInitialSeeding ?? false,
-        start: start ?? false,
-      });
+      const response = await authedContext.services.clientGatewayService
+        .addTorrentsByURL({
+          urls: normalizedUrls,
+          cookies: cookies != null ? cookies : {},
+          destination: finalDestination,
+          tags: tags ?? [],
+          isBasePath: isBasePath ?? false,
+          isCompleted: isCompleted ?? false,
+          isSequential: isSequential ?? false,
+          isInitialSeeding: isInitialSeeding ?? false,
+          start: start ?? false,
+        })
+        .catch((error: unknown) => {
+          if (error instanceof TorrentExistsError) {
+            return error;
+          }
+          throw error;
+        });
 
       authedContext.services.torrentService.fetchTorrentList();
+      if (response instanceof TorrentExistsError) {
+        const {code, message, count} = response;
+        return reply.status(409).send({code, message, count});
+      }
+
       if (response.length === 0) {
         return reply.status(202).send(response);
       }
@@ -218,6 +239,7 @@ const torrentsRoutes = async (fastify: FastifyInstance) => {
           202: hashesResponseSchema,
           207: hashesResponseSchema,
           403: errorResponseSchema,
+          409: torrentExistsResponseSchema,
           500: errorResponseSchema,
         },
       },
@@ -236,18 +258,30 @@ const torrentsRoutes = async (fastify: FastifyInstance) => {
         return reply.status(403).send({code, message});
       }
 
-      const response = await authedContext.services.clientGatewayService.addTorrentsByFile({
-        files,
-        destination: finalDestination,
-        tags: tags ?? [],
-        isBasePath: isBasePath ?? false,
-        isCompleted: isCompleted ?? false,
-        isSequential: isSequential ?? false,
-        isInitialSeeding: isInitialSeeding ?? false,
-        start: start ?? false,
-      });
+      const response = await authedContext.services.clientGatewayService
+        .addTorrentsByFile({
+          files,
+          destination: finalDestination,
+          tags: tags ?? [],
+          isBasePath: isBasePath ?? false,
+          isCompleted: isCompleted ?? false,
+          isSequential: isSequential ?? false,
+          isInitialSeeding: isInitialSeeding ?? false,
+          start: start ?? false,
+        })
+        .catch((error: unknown) => {
+          if (error instanceof TorrentExistsError) {
+            return error;
+          }
+          throw error;
+        });
 
       authedContext.services.torrentService.fetchTorrentList();
+      if (response instanceof TorrentExistsError) {
+        const {code, message, count} = response;
+        return reply.status(409).send({code, message, count});
+      }
+
       if (response.length === 0) {
         return reply.status(202).send(response);
       }

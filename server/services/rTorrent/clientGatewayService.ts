@@ -35,6 +35,7 @@ import bencode from 'bencode';
 import {move} from 'fs-extra';
 import sanitize from 'sanitize-filename';
 
+import {TorrentExistsError} from '../../errors';
 import {getTempPath} from '../../models/TemporaryStorage';
 import {fetchUrls} from '../../util/fetchUtil';
 import {cleanupEmptyDirectories, isAllowedPath, removeDirectoryIfEmpty, sanitizePath} from '../../util/fileUtil';
@@ -65,6 +66,19 @@ import {
 // network.xmlrpc.size_limit says: a torrent larger than this in base64 is
 // handed over as a file instead.
 const MAX_INLINE_TORRENT_BASE64 = 1.5 * 1024 * 1024;
+
+// The hash rTorrent knows a torrent by, or null for what is not a torrent.
+const getInfoHash = (torrent: Buffer): string | null => {
+  try {
+    const {info} = bencode.decode(torrent) as {info?: unknown};
+    if (info == null) {
+      return null;
+    }
+    return crypto.createHash('sha1').update(bencode.encode(info)).digest('hex').toUpperCase();
+  } catch {
+    return null;
+  }
+};
 
 type AvailableMethodCalls = {
   methodList: string[];
@@ -238,6 +252,16 @@ class RTorrentClientGatewayService extends BaseClientGatewayService implements C
       throw new Error();
     }
 
+    // rTorrent ignores a torrent it already has, without an error: those
+    // are left out, and reported once the others are loaded.
+    const existingHashes = new Set(await this.fetchTorrentHashes());
+    const newFiles = processedFiles.filter((file) => {
+      const hash = getInfoHash(Buffer.from(file, 'base64'));
+      return hash == null || !existingHashes.has(hash);
+    });
+    const existingCount = processedFiles.length - newFiles.length;
+    processedFiles = newFiles;
+
     const additionalCalls = getAddTorrentPropertiesCalls({
       destination,
       isBasePath,
@@ -252,10 +276,25 @@ class RTorrentClientGatewayService extends BaseClientGatewayService implements C
     processedFiles = processedFiles.filter((file) => file.length <= MAX_INLINE_TORRENT_BASE64);
     await Promise.all(largeFiles.map((file) => this.loadTorrentFromFile(file, start, additionalCalls)));
 
-    if (!processedFiles[0]) {
-      return result;
+    if (processedFiles[0]) {
+      await this.loadTorrents(processedFiles, start, additionalCalls);
     }
 
+    if (existingCount > 0) {
+      throw new TorrentExistsError(existingCount);
+    }
+
+    return result;
+  }
+
+  async fetchTorrentHashes(): Promise<string[]> {
+    return this.clientRequestManager
+      .methodCall('download_list', [''])
+      .then(this.processClientRequestSuccess, this.processRTorrentRequestError)
+      .then((hashes: string[]) => hashes.map((hash) => hash.toUpperCase()));
+  }
+
+  async loadTorrents(processedFiles: string[], start: boolean, additionalCalls: string[]): Promise<void> {
     if (this.clientRequestManager.isJSONCapable) {
       const methodName = await this.getPreferredMethod(
         start ? ['load.start_throw', 'load.start'] : ['load.throw', 'load.normal'],
@@ -288,8 +327,6 @@ class RTorrentClientGatewayService extends BaseClientGatewayService implements C
         }),
       );
     }
-
-    return result;
   }
 
   // Loads a torrent from a file in Flood's temporary directory, which
@@ -297,11 +334,10 @@ class RTorrentClientGatewayService extends BaseClientGatewayService implements C
   // it has answered, so the file stays until the torrent is in its list.
   async loadTorrentFromFile(file: string, start: boolean, additionalCalls: string[]): Promise<void> {
     const torrent = Buffer.from(file, 'base64');
-    const {info} = bencode.decode(torrent) as {info?: unknown};
-    if (info == null) {
+    const hash = getInfoHash(torrent);
+    if (hash == null) {
       throw new Error('Torrent has no info dictionary');
     }
-    const hash = crypto.createHash('sha1').update(bencode.encode(info)).digest('hex').toUpperCase();
 
     const methodName = await this.getPreferredMethod(
       start ? ['load.start_throw', 'load.start'] : ['load.throw', 'load.normal'],

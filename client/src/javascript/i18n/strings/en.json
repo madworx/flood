@@ -5,6 +5,7 @@
   "actionbar.button.stop.torrent": "Stop Torrent",
   "alert.settings.saved": "Successfully saved settings.",
   "alert.torrent.add": "Successfully added {countElement} {count, plural, =1 {torrent} other {torrents}}.",
+  "alert.torrent.add.exists": "{countElement} {count, plural, =1 {torrent is} other {torrents are}} already in the client.",
   "alert.torrent.add.failed": "Failed to add {countElement} {count, plural, =1 {torrent} other {torrents}}.",
   "alert.torrent.add.sent": "{countElement} {count, plural, =1 {request} other {requests}} sent to the torrent client.",
   "alert.torrent.move": "Successfully moved {countElement} {count, plural, =1 {torrent} other {torrents}}.",

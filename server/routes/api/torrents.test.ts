@@ -278,6 +278,52 @@ describe('POST /api/torrents/add-files', () => {
     );
   });
 
+  it.runIf(config.configUser?.client === 'rTorrent')('Reports torrents rTorrent already has', async () => {
+    const info = {name: 'new', 'piece length': 16384, length: 16384, pieces: crypto.randomBytes(20)};
+    const newTorrent = Buffer.from(bencode.encode({announce: 'http://tracker.invalid/announce', info}));
+    const hash = crypto.createHash('sha1').update(bencode.encode(info)).digest('hex').toUpperCase();
+
+    // One it has, one it has not: the new one is added all the same.
+    const res = await request
+      .post('/api/torrents/add-files')
+      .send({
+        ...addTorrentByFileOptions,
+        files: [torrentFiles[0], newTorrent.toString('base64')],
+        tags: ['testAddExisting'],
+      })
+      .set('Cookie', [authToken])
+      .set('Accept', 'application/json')
+      .expect(409)
+      .expect('Content-Type', /json/);
+
+    expect(res.body).toMatchObject({code: 'EEXIST', count: 1});
+
+    const viaURL = await request
+      .post('/api/torrents/add-urls')
+      .send({...addTorrentByFileOptions, files: undefined, urls: torrentURLs})
+      .set('Cookie', [authToken])
+      .set('Accept', 'application/json')
+      .expect(409);
+
+    expect(viaURL.body).toMatchObject({code: 'EEXIST', count: torrentURLs.length});
+
+    const list = await request
+      .get('/api/torrents')
+      .send()
+      .set('Cookie', [authToken])
+      .set('Accept', 'application/json')
+      .expect(200);
+
+    expect((list.body.torrents as TorrentList)[hash]?.tags).toEqual(['testAddExisting']);
+
+    await request
+      .post('/api/torrents/delete')
+      .send({hashes: [hash], deleteData: false})
+      .set('Cookie', [authToken])
+      .set('Accept', 'application/json')
+      .expect(200);
+  });
+
   it('Adds a torrent too large for one rTorrent request', async () => {
     // 1.8 MB of piece hashes: over 2 MiB in base64, more than rTorrent
     // 0.9.8 reads in one SCGI request.
