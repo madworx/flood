@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {getTorrentStatusFromProperties} from './torrentPropertiesUtil';
+import {getTorrentStatusFromProperties, isSelectedSizeFresh} from './torrentPropertiesUtil';
 
 const baseProperties = {
   isHashing: false,
@@ -98,5 +98,23 @@ describe('getTorrentStatusFromProperties', () => {
         trackerMessages: {total: 1, withMessage: 0},
       }),
     ).toEqual(['complete', 'seeding', 'error', 'inactive']);
+  });
+});
+
+describe('isSelectedSizeFresh', () => {
+  const now = 1_800_000_000;
+  const twoHoursAgo = now - 7200;
+
+  it('keeps the size of a complete torrent', () => {
+    expect(isSelectedSizeFresh(twoHoursAgo, true, now)).toBe(true);
+  });
+
+  it('expires that of an incomplete one after an hour', () => {
+    expect(isSelectedSizeFresh(now - 60, false, now)).toBe(true);
+    expect(isSelectedSizeFresh(twoHoursAgo, false, now)).toBe(false);
+  });
+
+  it('never uses one that was not stored', () => {
+    expect(isSelectedSizeFresh(0, true, now)).toBe(false);
   });
 });

@@ -16,6 +16,19 @@ export const getTorrentETAFromProperties = (
   return -1;
 };
 
+const SELECTED_SIZE_TTL = 3600; // seconds
+
+/**
+ * Whether the cached selected size of a torrent can be used as it is.
+ *
+ * That of a complete torrent does not expire: priorities changed in Flood
+ * refresh it. rTorrent is asked one call at a time, two for each torrent
+ * refreshed, so expiring them all blocks every other request for minutes
+ * when there are hundreds.
+ */
+export const isSelectedSizeFresh = (lastUpdateAt: number, isComplete: boolean, nowSec: number): boolean =>
+  lastUpdateAt > 0 && (isComplete || nowSec - lastUpdateAt <= SELECTED_SIZE_TTL);
+
 export const getTorrentPercentCompleteFromProperties = (
   selectedSizeBytes: number,
   bytesDone: number,

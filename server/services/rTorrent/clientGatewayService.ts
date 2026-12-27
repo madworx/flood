@@ -62,6 +62,7 @@ import {
   getTorrentETAFromProperties,
   getTorrentPercentCompleteFromProperties,
   getTorrentStatusFromProperties,
+  isSelectedSizeFresh,
 } from './util/torrentPropertiesUtil';
 
 // rTorrent 0.9.8 drops an SCGI request over 2 MiB, whatever
@@ -503,14 +504,17 @@ class RTorrentClientGatewayService extends BaseClientGatewayService implements C
 
   /**
    * Get the total size of files selected for download.
-   * Uses rTorrent's custom attribute cache, refreshing hourly if stale.
+   * Uses rTorrent's custom attribute cache, refreshing hourly while the torrent is incomplete.
    */
-  async getSelectedSize(hash: string, cached: {selectedSize: number; lastUpdateAt: number}): Promise<number> {
+  async getSelectedSize(
+    hash: string,
+    cached: {selectedSize: number; lastUpdateAt: number},
+    isComplete = false,
+  ): Promise<number> {
     const nowSec = Math.floor(Date.now() / 1000);
-    const CACHE_TTL = 3600; // 1 hour
 
     // Return cached value if fresh
-    if (cached.lastUpdateAt > 0 && nowSec - cached.lastUpdateAt <= CACHE_TTL) {
+    if (isSelectedSizeFresh(cached.lastUpdateAt, isComplete, nowSec)) {
       return cached.selectedSize;
     }
 
@@ -990,7 +994,11 @@ class RTorrentClientGatewayService extends BaseClientGatewayService implements C
           {},
           ...(await Promise.all(
             processedResponses.map(async (response) => {
-              const selectedSizeBytes = await this.getSelectedSize(response.hash, response.selectedSizeData);
+              const selectedSizeBytes = await this.getSelectedSize(
+                response.hash,
+                response.selectedSizeData,
+                response.isComplete,
+              );
               // Fall back to full torrent size when selected size is unavailable (cold cache + fetch error)
               const effectiveSizeBytes = selectedSizeBytes || response.sizeBytes;
 
